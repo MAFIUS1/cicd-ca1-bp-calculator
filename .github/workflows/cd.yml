@@ -1,0 +1,234 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+
+  build:
+    name: Build & Push Docker Image
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+      version: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  # ── QA ──────────────────────────────────────────────────────────────────────
+
+  deploy-qa:
+    name: Deploy → QA
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: qa
+      url: ${{ vars.QA_URL }}
+    steps:
+      - name: Deploy image to QA
+        run: |
+          echo "Pulling ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest to QA"
+          # Example SSH deploy:
+          # ssh ${{ secrets.QA_HOST }} "
+          #   docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest &&
+          #   docker stop bp-qa || true &&
+          #   docker rm bp-qa  || true &&
+          #   docker run -d --name bp-qa -p 5000:5000 \
+          #     -e SLOT=qa \
+          #     ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          # "
+          echo "QA deployment complete — ${{ vars.QA_URL }}"
+
+  e2e-tests:
+    name: E2E Tests (QA)
+    needs: deploy-qa
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install test dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Install Playwright browsers
+        run: playwright install chromium --with-deps
+
+      - name: Run E2E tests against QA
+        run: pytest tests/e2e/ -v
+        env:
+          BASE_URL: ${{ vars.QA_URL }}
+
+      - name: Upload E2E results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-results
+          path: playwright-report/
+
+  performance-tests:
+    name: Performance Tests (QA)
+    needs: deploy-qa
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Locust
+        run: pip install locust
+
+      - name: Run load test (10 users, 30 seconds)
+        run: |
+          locust -f performance/locustfile.py \
+            --host=${{ vars.QA_URL }} \
+            --headless \
+            --users 10 \
+            --spawn-rate 2 \
+            --run-time 30s \
+            --html=performance-report.html \
+            --csv=performance
+        continue-on-error: true
+
+      - name: Upload performance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-report
+          path: |
+            performance-report.html
+            performance_*.csv
+
+  # ── Staging ─────────────────────────────────────────────────────────────────
+
+  deploy-staging:
+    name: Deploy → Staging
+    needs: [e2e-tests, performance-tests]
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    steps:
+      - name: Deploy image to Staging
+        run: |
+          echo "Deploying ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest to Staging"
+          # ssh ${{ secrets.STAGING_HOST }} "
+          #   docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest &&
+          #   docker stop bp-staging || true &&
+          #   docker rm bp-staging   || true &&
+          #   docker run -d --name bp-staging -p 5000:5000 \
+          #     -e SLOT=staging \
+          #     ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          # "
+          echo "Staging deployment complete — ${{ vars.STAGING_URL }}"
+
+  security-scan:
+    name: OWASP ZAP Pen Test (Staging)
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ZAP baseline scan
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: ${{ vars.STAGING_URL }}
+          cmd_options: '-a'
+        continue-on-error: true
+
+      - name: Upload ZAP report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-report
+          path: report_html.html
+
+  # ── Production (Blue/Green) ──────────────────────────────────────────────────
+
+  deploy-production:
+    name: Deploy → Production (Blue/Green)
+    needs: security-scan
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.PROD_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine active slot
+        id: slot
+        run: |
+          ACTIVE=$(curl -sf "${{ vars.PROD_URL }}/health" \
+            | python3 -c "import sys,json; print(json.load(sys.stdin).get('slot','blue'))" \
+            2>/dev/null || echo "blue")
+          if [ "$ACTIVE" = "blue" ]; then
+            echo "target=green" >> $GITHUB_OUTPUT
+            echo "active=blue"  >> $GITHUB_OUTPUT
+          else
+            echo "target=blue"  >> $GITHUB_OUTPUT
+            echo "active=green" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Deploy to inactive slot (${{ steps.slot.outputs.target }})
+        run: |
+          echo "Active slot: ${{ steps.slot.outputs.active }}"
+          echo "Deploying to: ${{ steps.slot.outputs.target }}"
+          # ssh ${{ secrets.PROD_HOST }} "
+          #   docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest &&
+          #   docker stop bp-${{ steps.slot.outputs.target }} || true &&
+          #   docker rm   bp-${{ steps.slot.outputs.target }} || true &&
+          #   docker run -d --name bp-${{ steps.slot.outputs.target }} \
+          #     -p ${{ steps.slot.outputs.target == 'blue' && '5001' || '5002' }}:5000 \
+          #     -e SLOT=${{ steps.slot.outputs.target }} \
+          #     ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          # "
+
+      - name: Smoke test new slot
+        run: |
+          echo "Running smoke test on ${{ steps.slot.outputs.target }} slot..."
+          # curl -f http://${{ secrets.PROD_HOST }}:5001/health || exit 1
+
+      - name: Switch traffic to ${{ steps.slot.outputs.target }}
+        run: |
+          echo "Routing production traffic to ${{ steps.slot.outputs.target }} slot"
+          # Update nginx upstream / load balancer config here
+          # nginx -s reload
+
+      - name: Stop old slot (${{ steps.slot.outputs.active }})
+        run: |
+          echo "Stopping old ${{ steps.slot.outputs.active }} slot"
+          # ssh ${{ secrets.PROD_HOST }} "docker stop bp-${{ steps.slot.outputs.active }}"

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block title %}BP Category Calculator{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <h4 class="card-title mb-4">BP Category Calculator</h4>
+
+                {% if errors %}
+                <div class="alert alert-danger">
+                    {% for error in errors %}
+                    <p class="mb-0">{{ error }}</p>
+                    {% endfor %}
+                </div>
+                {% endif %}
+
+                <form method="post" id="bp-form">
+                    <div class="mb-3">
+                        <label for="systolic" class="form-label fw-semibold">
+                            Systolic pressure (top number)
+                        </label>
+                        <input type="number" class="form-control" id="systolic" name="systolic"
+                               value="{{ systolic }}" min="70" max="190" required>
+                        <div class="form-text text-muted">Range: 70 – 190 mmHg</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="diastolic" class="form-label fw-semibold">
+                            Diastolic pressure (bottom number)
+                        </label>
+                        <input type="number" class="form-control" id="diastolic" name="diastolic"
+                               value="{{ diastolic }}" min="40" max="100" required>
+                        <div class="form-text text-muted">Range: 40 – 100 mmHg</div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary px-4">Calculate</button>
+                </form>
+
+                {% if result %}
+                <hr class="my-4">
+                <div class="card result-card bg-light" id="result-section">
+                    <div class="card-body">
+                        <h5 class="card-title">Result</h5>
+                        <table class="table table-sm mb-0">
+                            <tbody>
+                                <tr>
+                                    <th scope="row">Reading</th>
+                                    <td>{{ result.systolic }}/{{ result.diastolic }} mmHg</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Category</th>
+                                    <td>
+                                        {% set cat = result.category.value %}
+                                        {% if cat == "High Blood Pressure" %}
+                                            <span class="badge bg-danger fs-6">{{ cat }}</span>
+                                        {% elif cat == "Pre-High Blood Pressure" %}
+                                            <span class="badge bg-warning text-dark fs-6">{{ cat }}</span>
+                                        {% elif cat == "Ideal Blood Pressure" %}
+                                            <span class="badge bg-success fs-6">{{ cat }}</span>
+                                        {% else %}
+                                            <span class="badge bg-info text-dark fs-6">{{ cat }}</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Pulse Pressure</th>
+                                    <td id="pulse-pressure">
+                                        {{ result.pulse_pressure }} mmHg
+                                        <span class="text-muted">({{ result.pulse_pressure_status }})</span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

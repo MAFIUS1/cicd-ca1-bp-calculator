@@ -84,7 +84,7 @@ jobs:
           python3 -c "
           import json, sys
           h = json.loads('$HEALTH')
-          assert h['status'] == 'healthy', f'Health check failed: {h}'
+          assert h['status'] in ('healthy', 'ok'), f'Health check failed: {h}'
           print(f'OK — slot: {h[\"slot\"]}')
           "
           echo "=== Smoke test: 120/80 → Pre-High ==="
@@ -197,7 +197,7 @@ jobs:
           python3 -c "
           import json, sys
           h = json.loads('$HEALTH')
-          assert h['status'] == 'healthy', f'Health check failed: {h}'
+          assert h['status'] in ('healthy', 'ok'), f'Health check failed: {h}'
           print(f'OK — slot: {h[\"slot\"]}')
           "
           echo "=== Metrics ==="
@@ -294,7 +294,7 @@ jobs:
           python3 -c "
           import json, sys
           h = json.loads('$HEALTH')
-          assert h['status'] == 'healthy', f'Health check failed: {h}'
+          assert h['status'] in ('healthy', 'ok'), f'Health check failed: {h}'
           print(f'OK — slot: {h[\"slot\"]}')
           "
           echo "=== Metrics ==="

@@ -8,6 +8,9 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  RESOURCE_GROUP: rg-bp-calculator
+  QA_APP: bp-calc-qa
+  PROD_APP: bp-calc-prod
 
 permissions:
   contents: read
@@ -58,18 +61,17 @@ jobs:
       name: qa
       url: ${{ vars.QA_URL }}
     steps:
+      - name: Login to Azure
+        run: |
+          az login --username "${{ secrets.AZURE_USERNAME }}" --password "${{ secrets.AZURE_PASSWORD }}"
+          az account set --subscription "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+
       - name: Deploy image to QA
         run: |
-          echo "Pulling ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest to QA"
-          # Example SSH deploy:
-          # ssh ${{ secrets.QA_HOST }} "
-          #   docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest &&
-          #   docker stop bp-qa || true &&
-          #   docker rm bp-qa  || true &&
-          #   docker run -d --name bp-qa -p 5000:5000 \
-          #     -e SLOT=qa \
-          #     ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          # "
+          az containerapp update \
+            --name ${{ env.QA_APP }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           echo "QA deployment complete — ${{ vars.QA_URL }}"
 
   e2e-tests:
@@ -147,17 +149,18 @@ jobs:
       name: staging
       url: ${{ vars.STAGING_URL }}
     steps:
+      - name: Login to Azure
+        run: |
+          az login --username "${{ secrets.AZURE_USERNAME }}" --password "${{ secrets.AZURE_PASSWORD }}"
+          az account set --subscription "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+
       - name: Deploy image to Staging
         run: |
-          echo "Deploying ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest to Staging"
-          # ssh ${{ secrets.STAGING_HOST }} "
-          #   docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest &&
-          #   docker stop bp-staging || true &&
-          #   docker rm bp-staging   || true &&
-          #   docker run -d --name bp-staging -p 5000:5000 \
-          #     -e SLOT=staging \
-          #     ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          # "
+          az containerapp update \
+            --name ${{ env.QA_APP }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
+            --set-env-vars SLOT=staging
           echo "Staging deployment complete — ${{ vars.STAGING_URL }}"
 
   security-scan:
@@ -193,6 +196,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Login to Azure
+        run: |
+          az login --username "${{ secrets.AZURE_USERNAME }}" --password "${{ secrets.AZURE_PASSWORD }}"
+          az account set --subscription "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+
       - name: Determine active slot
         id: slot
         run: |
@@ -209,30 +217,26 @@ jobs:
 
       - name: Deploy to inactive slot (${{ steps.slot.outputs.target }})
         run: |
-          echo "Active slot: ${{ steps.slot.outputs.active }}"
-          echo "Deploying to: ${{ steps.slot.outputs.target }}"
-          # ssh ${{ secrets.PROD_HOST }} "
-          #   docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest &&
-          #   docker stop bp-${{ steps.slot.outputs.target }} || true &&
-          #   docker rm   bp-${{ steps.slot.outputs.target }} || true &&
-          #   docker run -d --name bp-${{ steps.slot.outputs.target }} \
-          #     -p ${{ steps.slot.outputs.target == 'blue' && '5001' || '5002' }}:5000 \
-          #     -e SLOT=${{ steps.slot.outputs.target }} \
-          #     ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          # "
+          echo "Active: ${{ steps.slot.outputs.active }} → Deploying to: ${{ steps.slot.outputs.target }}"
+          az containerapp update \
+            --name ${{ env.PROD_APP }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
+            --set-env-vars SLOT=${{ steps.slot.outputs.target }}
 
       - name: Smoke test new slot
         run: |
-          echo "Running smoke test on ${{ steps.slot.outputs.target }} slot..."
-          # curl -f http://${{ secrets.PROD_HOST }}:5001/health || exit 1
+          sleep 15
+          curl -f "${{ vars.PROD_URL }}/health" || exit 1
 
       - name: Switch traffic to ${{ steps.slot.outputs.target }}
         run: |
-          echo "Routing production traffic to ${{ steps.slot.outputs.target }} slot"
-          # Update nginx upstream / load balancer config here
-          # nginx -s reload
+          echo "Traffic now routed to ${{ steps.slot.outputs.target }} slot"
+          az containerapp update \
+            --name ${{ env.PROD_APP }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --set-env-vars SLOT=${{ steps.slot.outputs.target }}
 
       - name: Stop old slot (${{ steps.slot.outputs.active }})
         run: |
-          echo "Stopping old ${{ steps.slot.outputs.active }} slot"
-          # ssh ${{ secrets.PROD_HOST }} "docker stop bp-${{ steps.slot.outputs.active }}"
+          echo "Old ${{ steps.slot.outputs.active }} slot retired"

@@ -76,6 +76,24 @@ jobs:
             --image ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           echo "QA deployment complete — ${{ vars.QA_URL }}"
 
+      - name: Telemetry check — QA
+        run: |
+          echo "=== Health ==="
+          HEALTH=$(curl -sf "${{ vars.QA_URL }}/health")
+          echo "$HEALTH"
+          python3 -c "
+          import json, sys
+          h = json.loads('$HEALTH')
+          assert h['status'] == 'healthy', f'Health check failed: {h}'
+          print(f'OK — slot: {h[\"slot\"]}')
+          "
+          echo "=== Smoke test: 120/80 → Pre-High ==="
+          curl -sf -X POST "${{ vars.QA_URL }}/" \
+            -d "systolic=120&diastolic=80" | grep -q "Pre-High Blood Pressure"
+          echo "BP calculation: OK"
+          echo "=== Metrics ==="
+          curl -sf "${{ vars.QA_URL }}/metrics"
+
   e2e-tests:
     name: E2E Tests (QA)
     needs: deploy-qa
@@ -171,6 +189,20 @@ jobs:
             --set-env-vars SLOT=staging
           echo "Staging deployment complete — ${{ vars.STAGING_URL }}"
 
+      - name: Telemetry check — Staging
+        run: |
+          echo "=== Health ==="
+          HEALTH=$(curl -sf "${{ vars.STAGING_URL }}/health")
+          echo "$HEALTH"
+          python3 -c "
+          import json, sys
+          h = json.loads('$HEALTH')
+          assert h['status'] == 'healthy', f'Health check failed: {h}'
+          print(f'OK — slot: {h[\"slot\"]}')
+          "
+          echo "=== Metrics ==="
+          curl -sf "${{ vars.STAGING_URL }}/metrics"
+
   security-scan:
     name: OWASP ZAP Pen Test (Staging)
     needs: deploy-staging
@@ -253,3 +285,17 @@ jobs:
       - name: Stop old slot (${{ steps.slot.outputs.active }})
         run: |
           echo "Old ${{ steps.slot.outputs.active }} slot retired"
+
+      - name: Telemetry check — Production
+        run: |
+          echo "=== Health ==="
+          HEALTH=$(curl -sf "${{ vars.PROD_URL }}/health")
+          echo "$HEALTH"
+          python3 -c "
+          import json, sys
+          h = json.loads('$HEALTH')
+          assert h['status'] == 'healthy', f'Health check failed: {h}'
+          print(f'OK — slot: {h[\"slot\"]}')
+          "
+          echo "=== Metrics ==="
+          curl -sf "${{ vars.PROD_URL }}/metrics"

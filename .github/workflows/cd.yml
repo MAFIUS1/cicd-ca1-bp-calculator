@@ -80,6 +80,8 @@ jobs:
     name: E2E Tests (QA)
     needs: deploy-qa
     runs-on: ubuntu-latest
+    environment:
+      name: qa
     steps:
       - uses: actions/checkout@v4
 
@@ -110,6 +112,8 @@ jobs:
     name: Performance Tests (QA)
     needs: deploy-qa
     runs-on: ubuntu-latest
+    environment:
+      name: qa
     steps:
       - uses: actions/checkout@v4
 
@@ -171,6 +175,8 @@ jobs:
     name: OWASP ZAP Pen Test (Staging)
     needs: deploy-staging
     runs-on: ubuntu-latest
+    environment:
+      name: staging
     steps:
       - uses: actions/checkout@v4
 

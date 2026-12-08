@@ -118,6 +118,34 @@ class TestPulsePressure:
         assert bp.pulse_pressure_status == "High"
 
 
+class TestMeanArterialPressure:
+    def test_map_typical(self):
+        bp = BloodPressure(systolic=120, diastolic=80)
+        assert bp.mean_arterial_pressure == 93
+
+    def test_map_normal_status(self):
+        bp = BloodPressure(systolic=120, diastolic=80)
+        assert bp.map_status == "Normal"
+
+    def test_map_low_status(self):
+        bp = BloodPressure(systolic=80, diastolic=50)
+        assert bp.map_status == "Low"
+
+    def test_map_high_status(self):
+        bp = BloodPressure(systolic=160, diastolic=100)
+        assert bp.map_status == "High"
+
+    def test_map_boundary_low(self):
+        bp = BloodPressure(systolic=90, diastolic=60)
+        assert bp.mean_arterial_pressure == 70
+        assert bp.map_status == "Normal"
+
+    def test_map_boundary_high(self):
+        bp = BloodPressure(systolic=140, diastolic=90)
+        assert bp.mean_arterial_pressure == 107
+        assert bp.map_status == "High"
+
+
 class TestBPCategoryEnumValues:
     def test_low_value(self):
         assert BPCategory.LOW.value == "Low Blood Pressure"

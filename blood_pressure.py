@@ -41,3 +41,16 @@ class BloodPressure:
         if pp <= 60:
             return "Normal"
         return "High"
+
+    @property
+    def mean_arterial_pressure(self) -> int:
+        return round((self.systolic + 2 * self.diastolic) / 3)
+
+    @property
+    def map_status(self) -> str:
+        map_val = self.mean_arterial_pressure
+        if map_val < 70:
+            return "Low"
+        if map_val <= 100:
+            return "Normal"
+        return "High"
